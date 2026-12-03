@@ -116,7 +116,10 @@ const { demoJourneys, demoSpots, demoData, demoNames, shellCopy, referenceAssetF
 const admittedAliases = new Set(admitted.flatMap(({ journey }) => identities(journey)));
 const admittedStories = new Set(admitted.map(({ journey }) => journey.storyId));
 const admittedSpots = new Set(admitted.flatMap(spotIds));
-const shared = new Set([...strings([admitted, shellCopy]), ...admittedAliases, ...admittedSpots].map(normalize));
+const municipalityNames = MUNICIPALITIES.flatMap(({ names }) => Object.values(names));
+const shared = new Set([
+  ...strings([admitted, shellCopy]), ...municipalityNames, ...admittedAliases, ...admittedSpots,
+].map(normalize));
 const deniedIds = new Set([
   ...excluded.flatMap((record) => [...identities(record.journey), ...spotIds(record)]),
   ...demoJourneys.flatMap(identities), ...Object.keys(demoSpots),
