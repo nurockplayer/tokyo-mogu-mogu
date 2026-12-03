@@ -181,9 +181,9 @@ for (const [locale, viewRoute, unavailable, backToMogu, retrievalLabel, makerTit
   ['ja', 'この食旅のルートを見る', 'この食旅は現在ご覧いただけません', 'モグモグるに戻る',
     '未確認・出典取得日', '八王子の酪農・地元ミルクアイス'],
   ['en', 'View this route', 'This food journey is currently unavailable', 'Back to MOGU',
-    'Unconfirmed · Retrieved', 'Ozawa Shuzo, brewer of Sawanoi'],
+    'Unconfirmed · Retrieved', 'Hachioji Dairy Farming and Local Milk Ice Cream'],
   ['zh-TW', '查看這趟美食之旅的路線', '目前無法瀏覽這趟美食之旅', '返回 MOGU',
-    '尚未確認・出處取得日期', '釀造澤乃井的小澤酒造'],
+    '尚未確認・出處取得日期', '八王子酪農與在地牛奶冰品'],
 ] as const) {
   test(`#442 walks the admitted journey in ${locale}`, async ({ page, context }, testInfo) => {
     const stageC = /^b\d{2}-/;
@@ -241,9 +241,10 @@ for (const [locale, viewRoute, unavailable, backToMogu, retrievalLabel, makerTit
       await expect(card.getByText(chapter.body, { exact: true })).toBeVisible();
       await expectSourceDates(card.locator(':scope > p'), factSources(`journey.chapters.${locale}.${index}`));
     }
-    const maker = chapters.find(({ title }) => title === makerTitle)!;
+    const maker = chapters.find(({ title }) => title === makerTitle);
+    expect(maker, `${admittedId} has the ${locale} maker chapter "${makerTitle}"`).toBeDefined();
     const makerChapter = story.locator('.page-card').filter({ has: page.getByRole('heading', { name: makerTitle }) });
-    const makerBody = makerChapter.getByText(maker.body, { exact: true });
+    const makerBody = makerChapter.getByText(maker!.body, { exact: true });
     await makerBody.scrollIntoViewIfNeeded();
     await expect(makerBody).toBeInViewport();
     if (record.story.point) {
