@@ -1,6 +1,6 @@
 # S4-1 release candidate walkthrough
 
-Lead sign-off: 2026-12-03 17:35 JST — no blocking visual defect across the reviewed evidence; representative journeys and listed recovery, keyboard, and reduced-motion checks behaved as expected. Screen-reader check skipped per Owner decision below. The contrast-only foreground comparison against live KiKi Figma remains unchecked.
+Lead sign-off: 2026-12-03 17:35 JST — no blocking visual defect across the reviewed evidence. Representative journeys and the listed recovery, keyboard, and reduced-motion checks behaved as expected. Screen-reader check skipped per Owner decision below. Figma contrast reconciliation tracked in #485.
 
 Screenshots were captured on the built Vite preview in the 2026-11-28 18:23 JST run. Start a current built preview with `pnpm build && pnpm preview`. The S4-1 Playwright cases run through `e2e/current-mvp-smoke.spec.ts` and choose the trips from `pnpm data:journey-admission --json`.
 
@@ -36,4 +36,4 @@ Result now exposes a named button and progress bar. Story chapters can receive f
 | Result | [Before](evidence/s4/s4-1-ja-375-result-before.png) | [After](evidence/s4/s4-1-ja-375-result.png) |
 | Spot | [Before](evidence/s4/s4-1-ja-375-spot-before.png) | [After](evidence/s4/s4-1-ja-375-spot.png) |
 
-- [ ] Compare the contrast-only foreground changes against live KiKi Figma when the bridge is available.
+Deferred to #485 per [lead decision](https://github.com/nurockplayer/tokyo-mogu-mogu/issues/445#issuecomment-7234932871).
