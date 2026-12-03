@@ -672,7 +672,7 @@ for (const locale of ['ja', 'en', 'zh-TW'] as const) {
     const paths = ['/story', '/route', ...demoJourneys.flatMap((demo) => journeyDeepLinks(demo))];
     await page.evaluate((value) => localStorage.setItem('tmm:locale', value), locale);
     for (const path of paths) {
-      await page.goto(path, { waitUntil: 'commit' });
+      await page.goto(path, { waitUntil: 'domcontentloaded' });
       await expect(unavailable.getByRole('heading'), `${locale} ${path}`)
         .toHaveText(strings[locale].journeyUnavailableTitle, { timeout: 15_000 });
       await expect(unavailable.getByRole('link', { name: strings[locale].journeyUnavailableBack }))
