@@ -6,7 +6,7 @@ import { appendFile, copyFile, mkdtemp, rename, rm, symlink, writeFile } from 'n
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { createServer, preview } from 'vite';
+import { build, createServer, preview } from 'vite';
 import { checkJourneyAdmission, resolveJourneyVisitorSource } from '../src/data/journey-admission';
 import { findFact, selectRouteStop, type JourneyRecord } from '../src/data/journey-record';
 import { JOURNEY_RECORDS } from '../src/data/journey-records';
@@ -748,7 +748,7 @@ for (const locale of ['ja', 'en', 'zh-TW'] as const) {
   });
 }
 
-test('S2-10 adding a data record alone adds a MOGU card', async ({ context }, testInfo) => {
+test('S2-10 adding a data record alone adds a MOGU card', async ({ page }, testInfo) => {
   test.setTimeout(120_000);
   const original = admitted!.record;
   const id = 's2-data-only-test-journey';
@@ -761,33 +761,26 @@ test('S2-10 adding a data record alone adds a MOGU card', async ({ context }, te
       copy: { ...original.journey.copy, ja: { ...original.journey.copy.ja, title } },
     },
   };
+  await page.clock.setFixedTime(publicationDate);
+  const card = activeScreen(page, 'mogu').locator(`[data-journey-id="${id}"]`);
+  await page.goto('/mogu');
+  await expect(activeScreen(page, 'mogu').locator('[data-journey-id]').first()).toBeVisible();
+  await expect(card).toHaveCount(0);
+
   const outDir = await mkdtemp(join(tmpdir(), 'tmm-s2-data-'));
   try {
-    // Let the compiler release its memory before opening the catalog in Chromium.
-    await promisify(execFile)(process.execPath, ['--input-type=module', '--eval', `
-      import { build } from 'vite';
-      const [outDir, fixture] = process.argv.slice(1);
-      await build({
-        logLevel: 'warn',
-        build: { outDir },
-        plugins: [{
-          name: 's2-test-journey-record',
-          transform(source, moduleId) {
-            if (moduleId.endsWith('/src/data/journey-records/index.ts')) {
-              return source + '\\nJOURNEY_RECORDS.push(' + fixture + ');';
-            }
-          },
-        }],
-      });
-    `, outDir, JSON.stringify(fixture)]);
-
-    const page = await context.newPage();
-    await page.clock.setFixedTime(publicationDate);
-    const card = activeScreen(page, 'mogu').locator(`[data-journey-id="${id}"]`);
-    await page.goto('/mogu');
-    await expect(activeScreen(page, 'mogu').locator('[data-journey-id]').first()).toBeVisible();
-    await expect(card).toHaveCount(0);
-
+    await build({
+      logLevel: 'warn',
+      build: { outDir },
+      plugins: [{
+        name: 's2-test-journey-record',
+        transform(source, moduleId) {
+          if (moduleId.endsWith('/src/data/journey-records/index.ts')) {
+            return `${source}\nJOURNEY_RECORDS.push(${JSON.stringify(fixture)});`;
+          }
+        },
+      }],
+    });
     const server = await preview({ build: { outDir }, preview: { host: '127.0.0.1', port: 0 } });
     try {
       await page.goto(new URL('/mogu', server.resolvedUrls.local[0]).href);
@@ -1161,9 +1154,8 @@ test('S2-2 / S2-9 filters the admitted catalog and opens a sourced Route without
   const next = explore.getByRole('button', { name: '次へ', exact: true });
   const checkResult = async (expected: typeof catalog) => {
     await expect(page).toHaveURL('/explore/result');
-    await expect(cards).toHaveCount(expected.length, { timeout: 15_000 });
-    const ids = await cards.evaluateAll((items) => items.map((item) => item.getAttribute('data-journey-id')));
-    expect(ids).toEqual(expected.map(({ journey }) => journey.id));
+    await expect.poll(() => cards.evaluateAll((items) => items.map((item) => item.getAttribute('data-journey-id'))))
+      .toEqual(expected.map(({ journey }) => journey.id));
     await expect(result).not.toContainText(
       /マッチ度|一致率|ランキング|おすすめ順位|ベスト|営業中|\d\s*[％%]|\b(?:match score|ranking|best|open now)\b|配對度|匹配度|排名|最佳|營業中/i,
     );
