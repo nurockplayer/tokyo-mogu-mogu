@@ -1184,7 +1184,7 @@ test('#443 offers a sourced Route alternative and #465 hides a journey with no u
     await expect(mogu.locator(`[data-journey-id="${record.journey.id}"]`)).toBeVisible();
     await expect(mogu.locator(`[data-journey-id="${missingId}"]`)).toHaveCount(0);
     for (const path of [`/story/${missingStoryId}`, `/route?candidateId=${missingId}`, `/spot/${missingSpotId}?candidateId=${missingId}`]) {
-      await page.goto(path, { waitUntil: 'commit' });
+      await page.goto(path, { waitUntil: 'domcontentloaded' });
       await expect(unavailableScreen).toBeVisible();
     }
   }
