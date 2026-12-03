@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import * as ts from 'typescript';
 import { createServer } from 'vite';
 import { JOURNEY_RECORDS } from '../src/data/journey-records';
 import type { JourneyRecord } from '../src/data/journey-record';
@@ -76,7 +77,7 @@ const admitted = JOURNEY_RECORDS.filter(({ journey }) => admittedIds.has(journey
 const excluded = JOURNEY_RECORDS.filter(({ journey }) => !admittedIds.has(journey.id));
 
 const loader = await createServer({ configFile: false, server: { middlewareMode: true, watch: null, ws: false } });
-const { demoJourneys, demoSpots, demoData, referenceAssetFiles } = await (async () => {
+const { demoJourneys, demoSpots, demoData, demoNames, referenceAssetFiles } = await (async () => {
   try {
     const factual = await loader.ssrLoadModule('/src/features/netlify-parity/factual-presentation.ts') as
       typeof import('../src/features/netlify-parity/factual-presentation');
@@ -99,7 +100,11 @@ const { demoJourneys, demoSpots, demoData, referenceAssetFiles } = await (async 
       Object.keys(demoSpots).map((id) => referenceSpotDetails[id]),
       Object.values(FIELDWORK_MEDIA).map(({ text }) => text),
     ];
-    return { demoJourneys, demoSpots, demoData, referenceAssetFiles };
+    const demoNames = demoJourneys.flatMap(({ id }) => [
+      ...Object.values(homeJourneyCards[id]).map(({ title }) => title),
+      ...Object.values(routeNames[id]),
+    ]);
+    return { demoJourneys, demoSpots, demoData, demoNames, referenceAssetFiles };
   } finally {
     await loader.close();
   }
@@ -113,18 +118,57 @@ const deniedIds = new Set([
   ...excluded.flatMap((record) => [...identities(record.journey), ...spotIds(record)]),
   ...demoJourneys.flatMap(identities), ...Object.keys(demoSpots),
 ].filter((id) => !admittedAliases.has(id) && !admittedSpots.has(id)));
-const deniedText = new Set(strings([excluded, demoJourneys, demoSpots, demoData])
-  .map(normalize).filter((value) => value.length >= 12 && /\s|\P{ASCII}/u.test(value) && !shared.has(value)));
-function markerPattern(markers: Set<string>, quoted = false) {
+const deniedText = strings([excluded, demoJourneys, demoSpots, demoData]).map(normalize)
+  .filter((value) => value.length >= 12 && /\s|\P{ASCII}/u.test(value) && !shared.has(value));
+const deniedNames = [
+  ...[...excluded.map(({ journey }) => journey), ...demoJourneys].flatMap(({ copy }) =>
+    Object.values(copy).flatMap(({ title, subtitle, storyTitle }) => [title, subtitle, storyTitle])),
+  ...[...excluded.flatMap(({ spots }) => Object.values(spots).map(({ presentation }) => presentation)),
+    ...Object.values(demoSpots)].flatMap(({ copy }) => Object.values(copy).map(({ name }) => name)),
+  ...excluded.flatMap(({ routeName }) => Object.values(routeName)),
+  ...demoNames,
+].map(normalize);
+function markerPattern(markers: Set<string>) {
   const alternatives = [...markers].sort((a, b) => b.length - a.length).map(escapeRegex);
   const pattern = alternatives.join('|') || '(?!)';
-  return quoted
-    ? new RegExp(`(["'\`])(?:${pattern})\\1`, 'gu')
-    : new RegExp(`(?<![\\p{L}\\p{N}_-])(?:${pattern})(?![\\p{L}\\p{N}_-])`, 'gu');
+  return new RegExp(`(?<![\\p{L}\\p{N}_-])(?:${pattern})(?![\\p{L}\\p{N}_-])`, 'gu');
 }
 const identityPattern = markerPattern(deniedIds);
-const copyPattern = markerPattern(deniedText);
-const quotedCopyPattern = markerPattern(deniedText, true);
+const sharedText = [...shared].join('\0');
+const copyMarkers = [...new Set([...deniedText, ...deniedNames])]
+  .filter((value) => value && !sharedText.includes(value))
+  .sort((a, b) => b.length - a.length);
+const word = '[\\p{Script=Latin}\\p{N}_-]';
+const copyPattern = new RegExp(copyMarkers.map((value) => {
+  const start = /^[\p{Script=Latin}\p{N}_-]/u.test(value) ? `(?<!${word})` : '';
+  const end = /[\p{Script=Latin}\p{N}_-]$/u.test(value) ? `(?!${word})` : '';
+  return start + escapeRegex(value) + end;
+}).join('|') || '(?!)', 'gu');
+const excludedText = deniedText.join('\0');
+
+function scriptCopy(path: string, raw: string): Set<string> {
+  const found = new Set<string>();
+  const source = ts.createSourceFile(path, raw, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS);
+  function check(text: string) {
+    const value = normalize(text).trim();
+    if (shared.has(value)) return;
+    for (const marker of value.match(copyPattern) ?? []) found.add(marker);
+    // A distinctive literal fragment can leak even when the complete source sentence is absent.
+    if (value.length >= 12 && excludedText.includes(value) && !sharedText.includes(value)) {
+      found.add(value);
+    }
+  }
+  function visit(node: ts.Node) {
+    if (ts.isStringLiteralLike(node)) check(node.text);
+    if (ts.isTemplateExpression(node)) {
+      check(node.head.text);
+      for (const span of node.templateSpans) check(span.literal.text);
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(source);
+  return found;
+}
 
 // Shell illustrations and branding are independent of journey admission.
 const approvedAssets = new Set<ReferenceAssetId>(shellAssetIds);
@@ -171,9 +215,8 @@ for (const file of artifactFiles) {
   const contents = normalize(path) + '\n' + body;
   const ids = [...new Set(contents.match(identityPattern) ?? [])];
   for (const id of ids) leakedIds.add(id);
-  const quoted = /\.(?:[cm]?js|json)$/i.test(path);
-  const copy = [...new Set(quoted
-    ? (body.match(quotedCopyPattern) ?? []).map((value) => value.slice(1, -1))
+  const copy = [...new Set(/\.[cm]?js$/i.test(path)
+    ? scriptCopy(path, raw)
     : contents.match(copyPattern) ?? [])];
   if (ids.length) flag('Excluded or demo identities', path, ids.slice(0, 8).join(', '));
   if (copy.length) flag('Excluded or demo text', path, `${copy.length} strings, e.g. ${JSON.stringify(copy[0].slice(0, 100))}`);
