@@ -438,7 +438,15 @@ releaseTest('S4-3 corrects, withdraws and rolls back on the same browser origin'
   const withdrawnRoute = `/route?candidateId=${withdrawn.id}`;
 
   async function buildCandidate(source: string, stage: 'correction' | 'withdrawal' | 'rollback') {
-    await run('pnpm', ['build:bundle', '--logLevel', 'warn'], { cwd: source });
+    // Vite and esbuild share the smoke runner's memory with both preview servers.
+    await run('pnpm', ['build:bundle', '--logLevel', 'warn'], {
+      cwd: source,
+      env: {
+        ...process.env,
+        NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --max-old-space-size=512`,
+        GOMEMLIMIT: '256MiB',
+      },
+    });
     if (stage !== 'correction') {
       const { stdout } = await run('pnpm', ['data:release-artifact'], { cwd: source });
       await writeFile(testInfo.outputPath(`s4-3-${stage}-artifact.txt`), stdout);
@@ -483,6 +491,7 @@ releaseTest('S4-3 corrects, withdraws and rolls back on the same browser origin'
   const browser = await playwright.chromium.launch(launchOptions);
   try {
     const page = await browser.newPage({ baseURL, locale, viewport });
+    await blockRemoteFonts(page);
     const card = (screen: string, id: string) => activeScreen(page, screen).locator(`[data-journey-id="${id}"]`);
     const saved = card('favorites', withdrawn.id);
     const arrivalName = activeScreen(page, 'route').locator('.route-info em');
@@ -500,7 +509,7 @@ releaseTest('S4-3 corrects, withdraws and rolls back on the same browser origin'
       try {
         const origin = new URL(server.resolvedUrls.local[0]);
         port = Number(origin.port);
-        await check((path) => page.goto(new URL(path, origin).href));
+        await check((path) => page.goto(new URL(path, origin).href, { waitUntil: 'commit' }));
       } finally {
         await server.close();
       }
@@ -525,7 +534,7 @@ releaseTest('S4-3 corrects, withdraws and rolls back on the same browser origin'
     }
 
     await page.clock.setFixedTime(publicationDate);
-    await page.goto(correctedRoute);
+    await page.goto(correctedRoute, { waitUntil: 'commit' });
     await expect(arrivalName).toHaveText(arrival.name.ja);
 
     await withCandidate(candidate, 'dist-correction', async (open) => {
@@ -558,7 +567,8 @@ releaseTest('S4-3 corrects, withdraws and rolls back on the same browser origin'
       await capture('rollback');
       await checkWithdrawal(open, false);
       await saved.getByRole('button', { name: '食旅の保存を解除' }).click();
-      await page.reload();
+      await page.reload({ waitUntil: 'commit' });
+      await expect(activeScreen(page, 'favorites')).toBeVisible();
       await expect(saved).toHaveCount(0);
       await capture('rollback-save-removed');
     });
@@ -1152,7 +1162,7 @@ test('#443 offers a sourced Route alternative and #465 hides a journey with no u
   const unavailableScreen = page.locator('[data-screen="journey-unavailable"][data-screen-active="true"]');
 
   await page.clock.setFixedTime(now);
-  await page.goto('/');
+  await page.goto('/', { waitUntil: 'commit' });
   for (const [locale, alternativeLabel] of [
     ['ja', '代替スポット'],
     ['en', 'Alternative stop'],
@@ -1160,7 +1170,7 @@ test('#443 offers a sourced Route alternative and #465 hides a journey with no u
   ] as const) {
     await page.evaluate((value) => localStorage.setItem('tmm:locale', value), locale);
     const routeUrl = `/route?candidateId=${record.journey.id}`;
-    await page.goto(routeUrl);
+    await page.goto(routeUrl, { waitUntil: 'commit' });
     const alternative = route.getByRole('button').filter({ hasText: record.spots[alternativeId].presentation.copy[locale].name });
     await expect(alternative).toContainText(alternativeLabel);
     await expect(alternative).toHaveAttribute('data-spot-id', alternativeId);
@@ -1179,7 +1189,7 @@ test('#443 offers a sourced Route alternative and #465 hides a journey with no u
     );
 
     const { id: missingId, storyId: missingStoryId } = missing.journey;
-    await page.goto('/mogu');
+    await page.goto('/mogu', { waitUntil: 'commit' });
     const mogu = page.locator('[data-screen="mogu"][data-screen-active="true"]');
     await expect(mogu.locator(`[data-journey-id="${record.journey.id}"]`)).toBeVisible();
     await expect(mogu.locator(`[data-journey-id="${missingId}"]`)).toHaveCount(0);
@@ -1191,7 +1201,7 @@ test('#443 offers a sourced Route alternative and #465 hides a journey with no u
 
   const story = page.locator('[data-screen="story"][data-screen-active="true"]');
   const spotId = primary.presentation.id;
-  await page.goto(`/story/${record.journey.storyId}`);
+  await page.goto(`/story/${record.journey.storyId}`, { waitUntil: 'commit' });
   await story.locator(`[data-spot-id="${spotId}"]`).click();
   await expect(page).toHaveURL(`/spot/${spotId}`);
   await expect(spot).toHaveAttribute('data-spot-id', spotId);
@@ -1829,13 +1839,14 @@ demoTest('keeps the tourism-office caveat complete in every locale', async ({ pa
   const unsupportedClaims =
     /ガイドサービス|Guided service|導覽服務|約90分|About 90 minutes|約 90 分鐘|1,500|おみやげ|Souvenirs|伴手禮|Wi-Fi|トイレあり|Restroom|設有洗手間|駐車場|paid car park|付費停車場|混雑時|when it is busy|人潮眾多/;
 
+  await blockRemoteFonts(page);
+  await page.goto('/', { waitUntil: 'commit' });
   for (const expected of localizedExpectations) {
-    await page.goto('/');
     await page.evaluate((locale) => {
       localStorage.clear();
       localStorage.setItem('tmm:locale', locale);
     }, expected.locale);
-    await page.goto('/spot/okutama-tourism-office');
+    await page.goto('/spot/okutama-tourism-office', { waitUntil: 'commit' });
 
     const app = page.locator('.reference-app');
     const spot = page.locator('[data-screen="spot"][data-screen-active="true"]');
