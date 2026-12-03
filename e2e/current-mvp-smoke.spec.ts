@@ -437,7 +437,15 @@ releaseTest('S4-3 corrects, withdraws and rolls back on the same browser origin'
   const withdrawnRoute = `/route?candidateId=${withdrawn.id}`;
 
   async function buildCandidate(source: string, stage: 'correction' | 'withdrawal' | 'rollback') {
-    await run('pnpm', ['build:bundle', '--logLevel', 'warn'], { cwd: source });
+    // Vite and esbuild share the smoke runner's memory with both preview servers.
+    await run('pnpm', ['build:bundle', '--logLevel', 'warn'], {
+      cwd: source,
+      env: {
+        ...process.env,
+        NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --max-old-space-size=512`,
+        GOMEMLIMIT: '256MiB',
+      },
+    });
     if (stage !== 'correction') {
       const { stdout } = await run('pnpm', ['data:release-artifact'], { cwd: source });
       await writeFile(testInfo.outputPath(`s4-3-${stage}-artifact.txt`), stdout);
