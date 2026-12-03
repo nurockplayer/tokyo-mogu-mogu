@@ -719,7 +719,8 @@ test('S2-10 adding a data record alone adds a MOGU card', async ({ page }, testI
     try {
       await page.goto(new URL('/mogu', server.resolvedUrls.local[0]).href);
       await expect(card).toContainText(title);
-      await card.scrollIntoViewIfNeeded();
+      await card.evaluate((element) => element.scrollIntoView({ block: 'center', behavior: 'instant' }));
+      await expect(card).toBeInViewport();
       await page.screenshot({ path: testInfo.outputPath('s2-data-only-browse-ja.png') });
     } finally {
       await server.close();
