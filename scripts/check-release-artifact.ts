@@ -7,6 +7,7 @@ import { createServer } from 'vite';
 import { JOURNEY_RECORDS } from '../src/data/journey-records';
 import type { JourneyRecord } from '../src/data/journey-record';
 import { MUNICIPALITIES } from '../src/data/municipalities';
+import type { Locale } from '../src/i18n/resources';
 import { shellAssetIds } from '../src/features/netlify-parity/reference-asset-files';
 import type { JourneyPresentation, ReferenceAssetId } from '../src/features/netlify-parity/content';
 
@@ -77,11 +78,11 @@ const admitted = JOURNEY_RECORDS.filter(({ journey }) => admittedIds.has(journey
 const excluded = JOURNEY_RECORDS.filter(({ journey }) => !admittedIds.has(journey.id));
 
 const loader = await createServer({ configFile: false, server: { middlewareMode: true, watch: null, ws: false } });
-const { demoJourneys, demoSpots, demoData, demoNames, referenceAssetFiles } = await (async () => {
+const { demoJourneys, demoSpots, demoData, demoNames, shellCopy, referenceAssetFiles } = await (async () => {
   try {
     const factual = await loader.ssrLoadModule('/src/features/netlify-parity/factual-presentation.ts') as
       typeof import('../src/features/netlify-parity/factual-presentation');
-    const { referenceAssetFiles } = await loader.ssrLoadModule('/src/features/netlify-parity/content.ts') as
+    const { referenceAssetFiles, referenceCopy } = await loader.ssrLoadModule('/src/features/netlify-parity/content.ts') as
       typeof import('../src/features/netlify-parity/content');
     const { FIELDWORK_MEDIA } = await loader.ssrLoadModule('/src/data/fieldwork-media.ts') as
       typeof import('../src/data/fieldwork-media');
@@ -104,7 +105,9 @@ const { demoJourneys, demoSpots, demoData, demoNames, referenceAssetFiles } = aw
       ...Object.values(homeJourneyCards[id]).map(({ title }) => title),
       ...Object.values(routeNames[id]),
     ]);
-    return { demoJourneys, demoSpots, demoData, demoNames, referenceAssetFiles };
+    const locales: Locale[] = ['ja', 'en', 'zh-TW'];
+    const shellCopy = locales.map(referenceCopy);
+    return { demoJourneys, demoSpots, demoData, demoNames, shellCopy, referenceAssetFiles };
   } finally {
     await loader.close();
   }
@@ -113,7 +116,7 @@ const { demoJourneys, demoSpots, demoData, demoNames, referenceAssetFiles } = aw
 const admittedAliases = new Set(admitted.flatMap(({ journey }) => identities(journey)));
 const admittedStories = new Set(admitted.map(({ journey }) => journey.storyId));
 const admittedSpots = new Set(admitted.flatMap(spotIds));
-const shared = new Set([...strings(admitted), ...admittedAliases, ...admittedSpots].map(normalize));
+const shared = new Set([...strings([admitted, shellCopy]), ...admittedAliases, ...admittedSpots].map(normalize));
 const deniedIds = new Set([
   ...excluded.flatMap((record) => [...identities(record.journey), ...spotIds(record)]),
   ...demoJourneys.flatMap(identities), ...Object.keys(demoSpots),

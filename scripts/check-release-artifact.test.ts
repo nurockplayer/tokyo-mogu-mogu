@@ -16,9 +16,7 @@ it('rejects short names, shortened copy and interpolated copy in public chunks',
     const ids = JOURNEY_RECORDS.filter((record) => checkJourneyAdmission(record, now).admitted)
       .map(({ journey }) => journey.id);
     await writeFile(join(dist, 'index.html'), `<script>window.journeys = ${JSON.stringify(ids)}</script>`);
-    await expect(run('pnpm', ['--silent', 'data:release-artifact', dist])).resolves.toMatchObject({
-      stdout: expect.stringContaining('Release artifact PASS'),
-    });
+    await writeFile(join(dist, 'shell.js'), 'export const departure = "Tokyo Station";');
 
     // Demo Spot copy with no associated denied IDs or assets in these chunks.
     await writeFile(join(dist, 'name.js'), 'export default "奧冰川神社";');
