@@ -31,6 +31,7 @@ async function blockRemoteFonts(page: Page) {
 }
 
 const publicationDate = new Date('2026-11-27T13:00:00Z');
+const invalidPrimaryActionCapture = 's1-4-invalid-primary-action-ja.png';
 const publication = JOURNEY_RECORDS.map((record) => ({
   record,
   ...checkJourneyAdmission(record, publicationDate),
@@ -241,12 +242,12 @@ for (const [locale, viewRoute, unavailable, backToMogu] of [
         '',
         `Sample: \`${admittedId}\`, the first admitted Stage C record in catalog order.`,
         '',
-        `- [MOGU](${origin}/mogu) · [capture](evidence/s1/s1-5-mogu-ja.png)`,
-        `- [Story](${origin}/story/${storyId}) · [capture](evidence/s1/s1-5-story-ja.png)`,
-        `- [Route](${origin}/route?candidateId=${admittedId}) · [arrival and duration](evidence/s1/s1-5-route-ja.png)`,
-        `- [Primary Spot](${page.url()}) · [official handoff](evidence/s1/s1-5-spot-ja.png)`,
+        `- [MOGU](${origin}/mogu) · [capture](mogu-ja.png)`,
+        `- [Story](${origin}/story/${storyId}) · [capture](story-ja.png)`,
+        `- [Route](${origin}/route?candidateId=${admittedId}) · [arrival and duration](route-ja.png)`,
+        `- [Primary Spot](${page.url()}) · [official handoff](spot-ja.png)`,
         `- [Official destination](${officialDestination}) · retrieved ${visitorSource.retrievedAt} JST. Smoke verifies the exact popup URL with a stubbed response.`,
-        '- [Excluded invalid primary action](evidence/s1/s1-4-invalid-primary-action-ja.png) · separate test build.',
+        `- [Excluded invalid primary action](../${invalidPrimaryActionCapture}) · separate test build.`,
         '',
         `## Admitted IDs (${passing.length})`,
         '',
@@ -388,7 +389,7 @@ test('S1-4 makes an admitted Route unavailable when its primary action is invali
       .toHaveText(strings.ja.journeyUnavailableTitle);
     await expect(activeScreen(page, 'route')).toHaveCount(0);
     await expectNoHorizontalOverflow(page);
-    await page.screenshot({ path: testInfo.outputPath('s1-4-invalid-primary-action-ja.png'), animations: 'disabled' });
+    await page.screenshot({ path: join(testInfo.project.outputDir, invalidPrimaryActionCapture), animations: 'disabled' });
   } finally {
     await page.unroute('**/assets/app-*.js');
   }
@@ -1183,7 +1184,7 @@ test('#443 offers a sourced Route alternative and #465 hides a journey with no u
     await expect(mogu.locator(`[data-journey-id="${record.journey.id}"]`)).toBeVisible();
     await expect(mogu.locator(`[data-journey-id="${missingId}"]`)).toHaveCount(0);
     for (const path of [`/story/${missingStoryId}`, `/route?candidateId=${missingId}`, `/spot/${missingSpotId}?candidateId=${missingId}`]) {
-      await page.goto(path, { waitUntil: 'commit' });
+      await page.goto(path, { waitUntil: 'domcontentloaded' });
       await expect(unavailableScreen).toBeVisible();
     }
   }
