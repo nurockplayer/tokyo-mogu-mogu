@@ -1,6 +1,6 @@
 import './s4-1-walkthrough';
 
-import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import { execFile, execFileSync } from 'node:child_process';
 import { appendFile, copyFile, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -10,6 +10,7 @@ import { build, createServer, preview } from 'vite';
 import { checkJourneyAdmission, resolveJourneyVisitorSource } from '../src/data/journey-admission';
 import { findFact, selectRouteStop, type JourneyRecord } from '../src/data/journey-record';
 import { JOURNEY_RECORDS } from '../src/data/journey-records';
+import type { DataSource } from '../src/data/model';
 import { MUNICIPALITIES, type MunicipalityGroup } from '../src/data/municipalities';
 import type { JourneyPresentation } from '../src/features/netlify-parity/content';
 import { spotPhraseStaffNotice, strings } from '../src/i18n/resources';
@@ -176,10 +177,13 @@ for (const sample of publication) {
   sampledCultures.add(journey.foodCultureId);
 }
 
-for (const [locale, viewRoute, unavailable, backToMogu] of [
-  ['ja', 'この食旅のルートを見る', 'この食旅は現在ご覧いただけません', 'モグモグるに戻る'],
-  ['en', 'View this route', 'This food journey is currently unavailable', 'Back to MOGU'],
-  ['zh-TW', '查看這趟美食之旅的路線', '目前無法瀏覽這趟美食之旅', '返回 MOGU'],
+for (const [locale, viewRoute, unavailable, backToMogu, retrievalLabel, makerTitle] of [
+  ['ja', 'この食旅のルートを見る', 'この食旅は現在ご覧いただけません', 'モグモグるに戻る',
+    '未確認・出典取得日', '八王子の酪農・地元ミルクアイス'],
+  ['en', 'View this route', 'This food journey is currently unavailable', 'Back to MOGU',
+    'Unconfirmed · Retrieved', 'Ozawa Shuzo, brewer of Sawanoi'],
+  ['zh-TW', '查看這趟美食之旅的路線', '目前無法瀏覽這趟美食之旅', '返回 MOGU',
+    '尚未確認・出處取得日期', '釀造澤乃井的小澤酒造'],
 ] as const) {
   test(`#442 walks the admitted journey in ${locale}`, async ({ page, context }, testInfo) => {
     const stageC = /^b\d{2}-/;
@@ -194,6 +198,19 @@ for (const [locale, viewRoute, unavailable, backToMogu] of [
     const arrival = variant.arrival!;
     const visitorSource = resolveJourneyVisitorSource(record, primarySpotId, publicationDate)!;
     const officialDestination = visitorSource.url;
+    const expectSourceDates = async (notes: Locator, sources: DataSource[], prefix = '') => {
+      const dates = [...new Set(sources.flatMap((source) =>
+        source.retrievedAt && deriveVerificationStatus(source, 'source') !== 'verified' ? [source.retrievedAt] : [],
+      ))].sort();
+      if (dates.length) {
+        const expected = `${prefix}${retrievalLabel} ${dates.join(' / ')} (JST)`;
+        await expect(notes.and(page.getByText(expected, { exact: true }))).toBeVisible();
+      }
+    };
+    const factSources = (...paths: string[]) => paths.flatMap((path) => [
+      findFact(record.facts, path),
+      ...Object.entries(record.facts).filter(([key]) => key.startsWith(`${path}.`)).map(([, fact]) => fact),
+    ].flatMap((fact) => fact?.sourceIds.map((id) => record.sources[id]) ?? []));
     await page.clock.setFixedTime(publicationDate);
     await page.addInitScript((value) => localStorage.setItem('tmm:locale', value), locale);
     const active = (screen: string) => page.locator(`[data-screen="${screen}"][data-screen-active="true"]`);
@@ -216,15 +233,45 @@ for (const [locale, viewRoute, unavailable, backToMogu] of [
     await expect(story.locator('.page-card').first().locator(':scope > p').last()).toHaveText(
       expectedRetrievalDates(record, `journey.chapters.${locale}.0`),
     );
+    await expectSourceDates(story.locator('.story-tx > p'), factSources(`journey.copy.${locale}`, `story.location.${locale}`));
     await screenshot('story-ja');
+    const chapters = record.journey.chapters[locale];
+    for (const [index, chapter] of chapters.entries()) {
+      const card = story.locator('.page-card').nth(index);
+      await expect(card.getByText(chapter.body, { exact: true })).toBeVisible();
+      await expectSourceDates(card.locator(':scope > p'), factSources(`journey.chapters.${locale}.${index}`));
+    }
+    const maker = chapters.find(({ title }) => title === makerTitle)!;
+    const makerChapter = story.locator('.page-card').filter({ has: page.getByRole('heading', { name: makerTitle }) });
+    const makerBody = makerChapter.getByText(maker.body, { exact: true });
+    await makerBody.scrollIntoViewIfNeeded();
+    await expect(makerBody).toBeInViewport();
+    if (record.story.point) {
+      await expectSourceDates(story.locator('.mogu-point > p'), factSources(`story.point.${locale}`));
+    }
     await story.getByRole('button', { name: viewRoute }).click();
     await expect(story.locator('[data-route-loading][data-loading="true"]')).toHaveCount(0);
 
     const route = active('route');
     await expect(page).toHaveURL(`/route?candidateId=${admittedId}`);
-    await expect(route.locator('.route-info')).toContainText(arrival.name[locale]);
-    await expect(route.locator('.route-info')).toContainText(record.sources[arrival.sourceId].retrievedAt!);
-    await expect(route.locator('.route-stats')).toContainText(variant.stats[locale].time);
+    const routeInfo = route.locator('.route-info');
+    const estimate = variant.stats[locale].time;
+    const variantPath = `variants.${defaultVariant!.id}`;
+    const variantIndex = record.journey.routeVariants.findIndex(({ id }) => id === defaultVariant!.id);
+    await expect(routeInfo.getByText(arrival.name[locale], { exact: true })).toBeVisible();
+    const routeNotes = routeInfo.locator('.route-caution');
+    await expectSourceDates(routeNotes, [record.sources[arrival.sourceId]]);
+    await expect(route.locator('.route-stats').getByText(estimate, { exact: true })).toBeVisible();
+    await expectSourceDates(routeNotes, factSources(
+      `journey.routeVariants.${variantIndex}.durationMinutes`, `${variantPath}.stats.${locale}`, `${variantPath}.guidance.${locale}`,
+    ), `${estimate} · `);
+    for (const [index, step] of variant.steps.entries()) {
+      const stop = route.locator('.tl-step').nth(index);
+      await expect(stop.getByText(step.description[locale], { exact: true })).toBeVisible();
+      await expectSourceDates(stop.locator('.tl-note'), factSources(
+        `${variantPath}.steps.${index}`, `spots.${step.spotId}.presentation`,
+      ));
+    }
     await expect(route.locator('.regen')).toHaveCount(0);
     await route.locator('.route-info').scrollIntoViewIfNeeded();
     await screenshot('route-ja');
@@ -234,10 +281,17 @@ for (const [locale, viewRoute, unavailable, backToMogu] of [
     const guide = spot.locator('.guide-box');
     const handoff = guide.getByRole('link');
     await expect(page).toHaveURL(`/spot/${primarySpotId}?candidateId=${admittedId}`);
-    await expect(spot.locator('.info-sec .info-row').last()).toHaveText(
+    const information = spot.locator('.info-sec');
+    for (const row of record.spots[primarySpotId].detail.information) {
+      const factRow = information.locator('.info-row').filter({ has: page.getByText(row.label[locale], { exact: true }) });
+      await expect(factRow.getByText(row.value[locale], { exact: true })).toBeVisible();
+    }
+    await expect(information.locator('.info-row').last()).toHaveText(
       expectedRetrievalDates(record, `spots.${primarySpotId}`),
     );
     await expect(guide).toContainText(visitorSource.retrievedAt);
+    await expectSourceDates(information.locator('.info-row > span'), factSources(`spots.${primarySpotId}`));
+    await expectSourceDates(guide.locator('p'), [visitorSource]);
     await expect(handoff).toHaveAttribute('href', officialDestination);
     await expect(handoff).toHaveAttribute('rel', 'noopener noreferrer');
     await expect(spot).not.toContainText(/予約が完了|アレルギーでも安心|booking confirmed|allergy.safe|預約成功|過敏者可安心/i);
