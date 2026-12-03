@@ -1,13 +1,41 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { expect, it, vi } from 'vitest';
 import { FIELDWORK_MEDIA } from '../src/data/fieldwork-media';
 import { checkJourneyAdmission } from '../src/data/journey-admission';
 import { JOURNEY_RECORDS } from '../src/data/journey-records';
 import * as factual from '../src/features/netlify-parity/factual-presentation';
 import { referenceAssetFiles, referenceCopy } from '../src/features/netlify-parity/content';
-import { checkReleaseArtifact } from './check-release-artifact';
+import { checkReleaseArtifact } from './release-artifact-check';
+
+it.each(['package script', 'symlinked entry'])('rejects a bad artifact through the %s', async (invocation) => {
+  const fixture = await mkdtemp(join(tmpdir(), 'release-artifact-cli-'));
+  try {
+    const dist = join(fixture, 'dist');
+    await mkdir(dist);
+    await writeFile(join(dist, 'index.html'), '<!doctype html>');
+    await writeFile(join(dist, 'catalog.json'), '{}');
+
+    let args = ['data:release-artifact', dist];
+    if (invocation === 'symlinked entry') {
+      const entry = join(fixture, 'check-release-artifact.ts');
+      await symlink(fileURLToPath(new URL('./check-release-artifact.ts', import.meta.url)), entry);
+      args = ['exec', 'tsx', entry, dist];
+    }
+    const result = spawnSync('pnpm', args, { encoding: 'utf8', timeout: 25_000 });
+    expect(result.error).toBeUndefined();
+    expect(result).toMatchObject({
+      status: 1,
+      stderr: expect.stringMatching(/Unexpected standalone catalog data file \[1\]\s+catalog\.json/),
+      stdout: expect.stringContaining('Release artifact FAIL (2 files inspected).'),
+    });
+  } finally {
+    await rm(fixture, { force: true, recursive: true });
+  }
+}, 30_000);
 
 it('rejects short names, shortened copy and interpolated copy in public chunks', async () => {
   const dist = await mkdtemp(join(tmpdir(), 'release-artifact-'));
