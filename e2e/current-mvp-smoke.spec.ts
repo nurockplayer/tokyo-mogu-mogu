@@ -8,11 +8,12 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { build, createServer, preview } from 'vite';
 import { checkJourneyAdmission, resolveJourneyVisitorSource } from '../src/data/journey-admission';
-import { selectRouteStop } from '../src/data/journey-record';
+import { findFact, selectRouteStop, type JourneyRecord } from '../src/data/journey-record';
 import { JOURNEY_RECORDS } from '../src/data/journey-records';
 import { MUNICIPALITIES, type MunicipalityGroup } from '../src/data/municipalities';
 import type { JourneyPresentation } from '../src/features/netlify-parity/content';
 import { spotPhraseStaffNotice, strings } from '../src/i18n/resources';
+import { deriveVerificationStatus } from '../src/lib/verification';
 
 const demoTest = test.extend({
   baseURL: `http://127.0.0.1:${Number(process.env.PLAYWRIGHT_PORT ?? '4173') + 1}`,
@@ -42,6 +43,24 @@ const missingArrival = publication.find(({ admitted, record, variants }) =>
     failures.includes('sourced arrival point') && !record.variants[id]?.arrival),
 );
 const retrievalDate = /\d{4}-\d{2}-\d{2}(?: \/ \d{4}-\d{2}-\d{2})* \(JST\)/;
+
+function expectedRetrievalDates(record: JourneyRecord, ...paths: string[]) {
+  const dates = new Set<string>();
+  for (const path of paths) {
+    const facts = [findFact(record.facts, path), ...Object.entries(record.facts)
+      .filter(([key]) => key.startsWith(`${path}.`)).map(([, fact]) => fact)];
+    for (const fact of facts) {
+      for (const id of fact?.sourceIds ?? []) {
+        const source = record.sources[id];
+        if (source.retrievedAt && deriveVerificationStatus(source, 'source') !== 'verified') {
+          dates.add(source.retrievedAt);
+        }
+      }
+    }
+  }
+  expect(dates.size, `Dated source evidence for ${paths.join(', ')}`).toBeGreaterThan(0);
+  return new RegExp(`^[^0-9]+${[...dates].sort().join(' / ')} \\(JST\\)$`);
+}
 
 const activeScreen = (page: Page, screen: string) =>
   page.locator(`[data-screen="${screen}"][data-screen-active="true"]`);
@@ -163,21 +182,19 @@ for (const [locale, viewRoute, unavailable, backToMogu] of [
   ['zh-TW', '查看這趟美食之旅的路線', '目前無法瀏覽這趟美食之旅', '返回 MOGU'],
 ] as const) {
   test(`#442 walks the admitted journey in ${locale}`, async ({ page, context }, testInfo) => {
-    const walkthroughDate = locale === 'ja' ? new Date() : publicationDate;
     const stageC = /^b\d{2}-/;
-    const sample = locale === 'ja' ? JOURNEY_RECORDS
-      .filter(({ journey }) => stageC.test(journey.id))
-      .map((record) => ({ record, ...checkJourneyAdmission(record, walkthroughDate) }))
-      .find(({ admitted }) => admitted) : admitted;
+    const sample = locale === 'ja'
+      ? publication.find(({ admitted, record }) => admitted && stageC.test(record.journey.id))
+      : admitted;
     expect(sample, 'The walkthrough must have an admitted journey').toBeDefined();
     const { record, defaultVariant } = sample!;
     const { id: admittedId, storyId } = record.journey;
     const primarySpotId = defaultVariant!.primarySpotId!;
     const variant = record.variants[defaultVariant!.id]!;
     const arrival = variant.arrival!;
-    const visitorSource = resolveJourneyVisitorSource(record, primarySpotId, walkthroughDate)!;
+    const visitorSource = resolveJourneyVisitorSource(record, primarySpotId, publicationDate)!;
     const officialDestination = visitorSource.url;
-    await page.clock.setFixedTime(walkthroughDate);
+    await page.clock.setFixedTime(publicationDate);
     await page.addInitScript((value) => localStorage.setItem('tmm:locale', value), locale);
     const active = (screen: string) => page.locator(`[data-screen="${screen}"][data-screen-active="true"]`);
     const screenshot = async (name: string) => {
@@ -188,13 +205,17 @@ for (const [locale, viewRoute, unavailable, backToMogu] of [
     const mogu = active('mogu');
     const card = mogu.locator(`[data-journey-id="${admittedId}"]`);
     await expect(card).toBeVisible();
-    await expect(card).toContainText(retrievalDate);
+    await expect(card.locator('.tx > p').last()).toHaveText(
+      expectedRetrievalDates(record, `journey.copy.${locale}`, `location.${locale}`),
+    );
     await screenshot('mogu-ja');
     await card.click();
 
     const story = active('story');
     await expect(page).toHaveURL(`/story/${storyId}`);
-    await expect(story.locator('.page-card').first()).toContainText(retrievalDate);
+    await expect(story.locator('.page-card').first().locator(':scope > p').last()).toHaveText(
+      expectedRetrievalDates(record, `journey.chapters.${locale}.0`),
+    );
     await screenshot('story-ja');
     await story.getByRole('button', { name: viewRoute }).click();
     await expect(story.locator('[data-route-loading][data-loading="true"]')).toHaveCount(0);
@@ -213,7 +234,9 @@ for (const [locale, viewRoute, unavailable, backToMogu] of [
     const guide = spot.locator('.guide-box');
     const handoff = guide.getByRole('link');
     await expect(page).toHaveURL(`/spot/${primarySpotId}?candidateId=${admittedId}`);
-    await expect(spot.locator('.info-sec')).toContainText(retrievalDate);
+    await expect(spot.locator('.info-sec .info-row').last()).toHaveText(
+      expectedRetrievalDates(record, `spots.${primarySpotId}`),
+    );
     await expect(guide).toContainText(visitorSource.retrievedAt);
     await expect(handoff).toHaveAttribute('href', officialDestination);
     await expect(handoff).toHaveAttribute('rel', 'noopener noreferrer');
@@ -229,7 +252,10 @@ for (const [locale, viewRoute, unavailable, backToMogu] of [
     await popup.close();
 
     if (locale === 'ja') {
-      const output = execFileSync('pnpm', ['data:journey-admission'], { encoding: 'utf8' });
+      const clock = `import { mock } from 'node:test'; mock.timers.enable({ apis: ['Date'], now: ${publicationDate.getTime()} });`;
+      const output = execFileSync('pnpm', [
+        'exec', 'tsx', '--import', `data:text/javascript,${encodeURIComponent(clock)}`, 'scripts/check-journey-admission.ts',
+      ], { encoding: 'utf8' });
       const passing = [...output.matchAll(/^(\S+) admitted(?: — .*)?$/gm)].map(([, id]) => id);
       const exclusions = [...output.matchAll(/^\S+ excluded — (.+)$/gm)].map(([line]) => line);
       expect(passing.find((id) => stageC.test(id))).toBe(admittedId);
@@ -314,7 +340,7 @@ for (const [locale, viewRoute, unavailable, backToMogu] of [
     await expect(mogu.locator(`[data-journey-id="${id}"]`)).toHaveCount(0);
 
     const unavailableScreen = page.locator('[data-screen="journey-unavailable"][data-screen-active="true"]');
-    for (const path of [`/story/${storyId}`, `/route?routeId=${routeId}`, `/spot/${spotId}?candidateId=${id}`]) {
+    for (const path of [`/story/${storyId}`, `/route?routeId=${routeId}`, `/spot/${spotId}?candidateId=${id}`, `/spot/${spotId}`]) {
       await page.goto(path);
       await expect(unavailableScreen.getByRole('heading', { name: unavailable })).toBeVisible();
       await expect(unavailableScreen.locator('header').getByRole('button')).toBeVisible();
@@ -704,7 +730,8 @@ test('S2-10 adding a data record alone adds a MOGU card', async ({ page }, testI
     try {
       await page.goto(new URL('/mogu', server.resolvedUrls.local[0]).href);
       await expect(card).toContainText(title);
-      await card.scrollIntoViewIfNeeded();
+      await card.evaluate((element) => element.scrollIntoView({ block: 'center', behavior: 'instant' }));
+      await expect(card).toBeInViewport();
       await page.screenshot({ path: testInfo.outputPath('s2-data-only-browse-ja.png') });
     } finally {
       await server.close();
