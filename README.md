@@ -69,6 +69,8 @@ The legacy Pokédex / geolocation check-in / next-collectible journey (closed Is
 
 ## Getting started
 
+Use the patched Node.js version pinned in `.node-version`.
+
 ```bash
 pnpm install
 pnpm dev
