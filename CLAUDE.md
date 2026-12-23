@@ -4,7 +4,9 @@ Repository-specific instructions for Claude Code.
 
 ## Start here
 
-Read `AGENTS.md` before doing any work. It is the canonical repository policy;
+@AGENTS.md
+
+`AGENTS.md`, imported above, is the canonical repository policy;
 this file only adds concise Claude Code execution guidance.
 
 For Product, UI, interaction, and runtime behavior, use:
